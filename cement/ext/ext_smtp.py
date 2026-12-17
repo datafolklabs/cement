@@ -392,7 +392,11 @@ class SMTPMailHandler(mail.MailHandler):
                     part = MIMEBase('application', 'octet-stream')
                     part.set_payload(file.read())
 
-            encoders.encode_base64(part)
+            if not cid:
+                # MIMEImage already base64-encodes its payload and sets
+                # Content-Transfer-Encoding; encoding again would add
+                # the header a second time.
+                encoders.encode_base64(part)
 
             if cid:
                 part.add_header(

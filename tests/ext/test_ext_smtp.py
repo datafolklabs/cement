@@ -683,3 +683,25 @@ def test_smtp_send_deprecation_warning():
                               to=['me@localhost'],
                               from_addr='noreply@localhost')
                 assert any("3.0.16-1" in str(warning.message) for warning in w)
+
+
+def test_smtp_inline_image_single_transfer_encoding(tmp):
+    # MIMEImage encodes its payload itself, so _attach_files must not
+    # encode it again or the part gets two Content-Transfer-Encoding
+    # headers.
+    from email.mime.multipart import MIMEMultipart
+
+    from cement.ext.ext_smtp import SMTPMailHandler
+
+    image_file = os.path.join(tmp.dir, 'gradient.png')
+    _make_png(image_file)
+
+    handler = SMTPMailHandler()
+    msg = MIMEMultipart()
+    handler._attach_files(
+        msg, files=[dict(path=image_file, cid='logo')])
+
+    parts = msg.get_payload()
+    assert len(parts) == 1
+    assert parts[0].get_all('Content-Transfer-Encoding') == ['base64']
+    assert parts[0]['Content-ID'] == '<logo>'
