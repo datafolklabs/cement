@@ -57,6 +57,33 @@ def test_tmp(tmp, rando):
     assert not os.path.exists(t2.file)
 
 
+def test_tmp_closes_the_file_descriptor(monkeypatch):
+    import tempfile
+
+    real_mkstemp = tempfile.mkstemp
+    descriptors = []
+
+    def recording_mkstemp(*args, **kwargs):
+        fd, path = real_mkstemp(*args, **kwargs)
+        descriptors.append(fd)
+        return fd, path
+
+    monkeypatch.setattr(tempfile, 'mkstemp', recording_mkstemp)
+
+    with fs.Tmp() as tmp:
+        assert os.path.exists(tmp.file)
+        # The descriptor must already be closed here, not only on
+        # __exit__: callers that skip the context manager (e.g. the
+        # tests/conftest.py fixture) would otherwise still leak it.
+        assert len(descriptors) == 1
+        with raises(OSError, match='(?i)bad file descriptor|invalid'):
+            os.fstat(descriptors[0])
+
+    assert len(descriptors) == 1
+    with raises(OSError, match='(?i)bad file descriptor|invalid'):
+        os.fstat(descriptors[0])
+
+
 def test_backup(tmp):
     bkfile = fs.backup(tmp.file)
     assert f"{os.path.basename(tmp.file)}.bak" == os.path.basename(bkfile)

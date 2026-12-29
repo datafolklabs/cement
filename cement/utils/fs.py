@@ -52,9 +52,12 @@ class Tmp:
         self.dir = tempfile.mkdtemp(suffix=suffix,
                                     prefix=prefix,
                                     dir=dir)
-        _, self.file = tempfile.mkstemp(suffix=suffix,
-                                        prefix=prefix,
-                                        dir=dir)
+        fd, self.file = tempfile.mkstemp(suffix=suffix,
+                                         prefix=prefix,
+                                         dir=dir)
+        # Callers only use ``self.file`` as a path; close the
+        # descriptor mkstemp() opened so it does not leak.
+        os.close(fd)
 
     def remove(self) -> None:
         """
