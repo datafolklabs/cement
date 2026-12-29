@@ -72,6 +72,12 @@ def test_tmp_closes_the_file_descriptor(monkeypatch):
 
     with fs.Tmp() as tmp:
         assert os.path.exists(tmp.file)
+        # The descriptor must already be closed here, not only on
+        # __exit__: callers that skip the context manager (e.g. the
+        # tests/conftest.py fixture) would otherwise still leak it.
+        assert len(descriptors) == 1
+        with raises(OSError, match='(?i)bad file descriptor|invalid'):
+            os.fstat(descriptors[0])
 
     assert len(descriptors) == 1
     with raises(OSError, match='(?i)bad file descriptor|invalid'):
