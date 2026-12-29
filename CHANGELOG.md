@@ -4,6 +4,8 @@
 
 Bugs:
 
+- `[utils.fs]` Close the file descriptor `tempfile.mkstemp()` returns in
+  `fs.Tmp`, which previously leaked one descriptor per instance.
 - `[dev]` Bump the `backend.VERSION` assertions in
   `tests/core/test_backend.py` to 3.0.17. The automated post-release dev bump
   rewrote `cement/core/backend.py` but not the test, so `main` had been red
