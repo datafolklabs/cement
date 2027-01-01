@@ -3,6 +3,7 @@ import json
 import os
 import warnings
 from email.header import decode_header, make_header
+from email.parser import Parser
 from time import sleep
 from unittest import mock
 
@@ -683,3 +684,99 @@ def test_smtp_send_deprecation_warning():
                               to=['me@localhost'],
                               from_addr='noreply@localhost')
                 assert any("3.0.16-1" in str(warning.message) for warning in w)
+
+
+# Issue #821: filenames with spaces, semicolons, double quotes, or
+# non-ASCII characters must be quoted / RFC 2231-encoded in the
+# Content-Disposition header instead of interpolated verbatim (which
+# also allowed parameter injection, e.g. ``x.pdf; size=0``).
+_FILENAME_QUOTING_CASES = [
+    ('my report.pdf', 'filename="my report.pdf"'),
+    ('x.pdf; size=0', 'filename="x.pdf; size=0"'),
+    ('a"b.txt', 'filename="a\\"b.txt"'),
+    ('résumé.pdf', "filename*=utf-8''r%C3%A9sum%C3%A9.pdf"),
+]
+
+
+def _assert_filename_quoting(msg, disposition):
+    def _parts_by_filename(message):
+        return {
+            part.get_filename(): part
+            for part in message.walk()
+            if part.get_content_disposition() == disposition
+        }
+
+    parts = _parts_by_filename(msg)
+    assert set(parts) == {name for name, _ in _FILENAME_QUOTING_CASES}
+
+    # round-trip through serialization/parsing, as a receiving
+    # client would see it on the wire
+    parsed_parts = _parts_by_filename(Parser().parsestr(msg.as_string()))
+    assert set(parsed_parts) == set(parts)
+
+    for filename, expected_param in _FILENAME_QUOTING_CASES:
+        for part in (parts[filename], parsed_parts[filename]):
+            assert part.get_content_disposition() == disposition
+            assert expected_param in str(part['Content-Disposition'])
+            assert part.get_filename() == filename
+
+        params = parsed_parts[filename].get_params(
+            header='Content-Disposition')
+        assert params[0][0] == disposition
+        # only the filename parameter -- no injected top-level
+        # parameters such as ``size`` from ``x.pdf; size=0``
+        assert [name for name, _value in params[1:]] == ['filename']
+
+
+def test_mock_smtp_attachment_filename_quoting(tmp):
+    defaults = init_defaults('mail.smtp')
+    defaults['mail.smtp']['to'] = ['to@localhost']
+    defaults['mail.smtp']['from_addr'] = 'from@localhost'
+    defaults['mail.smtp']['subject'] = 'test_attachment_filename_quoting'
+    defaults['mail.smtp']['subject_prefix'] = 'UNIT TEST >'
+
+    source = os.path.join(tmp.dir, 'source.txt')
+    with open(source, 'w') as f:
+        f.write('attachment body')
+
+    files = [(name, source) for name, _param in _FILENAME_QUOTING_CASES]
+
+    with mock.patch('smtplib.SMTP') as mock_smtp:
+        with SMTPApp(config_defaults=defaults) as app:
+            app.run()
+            app.mail.send('TEST MESSAGE', files=files)
+
+            instance = mock_smtp.return_value
+            assert instance.send_message.call_count == 1
+            msg = instance.send_message.call_args[0][0]
+
+    _assert_filename_quoting(msg, 'attachment')
+
+
+def test_mock_smtp_inline_filename_quoting(tmp):
+    defaults = init_defaults('mail.smtp')
+    defaults['mail.smtp']['to'] = ['to@localhost']
+    defaults['mail.smtp']['from_addr'] = 'from@localhost'
+    defaults['mail.smtp']['subject'] = 'test_inline_filename_quoting'
+    defaults['mail.smtp']['subject_prefix'] = 'UNIT TEST >'
+
+    # cid attachments are sent as MIMEImage, so they need real
+    # image bytes regardless of the (alternative) filename used
+    image_file = os.path.join(tmp.dir, 'gradient.png')
+    _make_png(image_file)
+
+    files = [
+        (name, image_file, f'cid-{index}')
+        for index, (name, _param) in enumerate(_FILENAME_QUOTING_CASES)
+    ]
+
+    with mock.patch('smtplib.SMTP') as mock_smtp:
+        with SMTPApp(config_defaults=defaults) as app:
+            app.run()
+            app.mail.send('TEST MESSAGE', files=files)
+
+            instance = mock_smtp.return_value
+            assert instance.send_message.call_count == 1
+            msg = instance.send_message.call_args[0][0]
+
+    _assert_filename_quoting(msg, 'inline')
