@@ -395,16 +395,10 @@ class SMTPMailHandler(mail.MailHandler):
             encoders.encode_base64(part)
 
             if cid:
-                part.add_header(
-                    'Content-Disposition',
-                    f'inline; filename={altname}',
-                )
+                part.add_header('Content-Disposition', 'inline', filename=altname)
                 part.add_header('Content-ID', f'<{cid}>')
             else:
-                part.add_header(
-                    'Content-Disposition',
-                    f'attachment; filename={altname}',
-                )
+                part.add_header('Content-Disposition', 'attachment', filename=altname)
             msg.attach(part)
 
     def _make_message(self, body: _BodyType, **params: Any) \
